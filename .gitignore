@@ -1,0 +1,79 @@
+# ==============================================================================
+# CareerRadar - Strict Monorepo .gitignore
+# ==============================================================================
+
+# Secrets & Environment files (NEVER commit real secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+secrets/
+
+# Java / Maven build outputs
+target/
+backend/target/
+*.jar
+*.war
+*.ear
+*.class
+hs_err_pid*
+replay_pid*
+dependency-reduced-pom.xml
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+
+# Frontend / Node / pnpm build outputs
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+build/
+.pnpm-store/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Docker & Database local volumes (NEVER commit local data)
+database/
+docker/data/
+docker/volumes/
+pgdata/
+postgres-data/
+rabbitmq-data/
+redis-data/
+minio-data/
+keycloak-data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# IDE & OS metadata
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local AI agent instructions & internal docs
+AGENTS.md
+AGENTS.MD
+agents.md
+docs/
