@@ -40,6 +40,8 @@ export function ResumeUploadCard({ profile }: ResumeUploadCardProps) {
     uploadMutation.mutate(file, {
       onSuccess: (response) => {
         setLastUpload(response);
+      },
+      onSettled: () => {
         if (inputRef.current) {
           inputRef.current.value = '';
         }
@@ -77,16 +79,7 @@ export function ResumeUploadCard({ profile }: ResumeUploadCardProps) {
           </div>
         </div>
 
-        <div>
-          <label
-            htmlFor="resume-pdf-input"
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 ${
-              !profile || uploadMutation.isPending ? 'pointer-events-none opacity-60' : ''
-            }`}
-          >
-            <Upload className="h-4 w-4" aria-hidden="true" />
-            <span>{uploadMutation.isPending ? 'Enviando PDF…' : 'Enviar CV (PDF)'}</span>
-          </label>
+        <div className="relative">
           <input
             ref={inputRef}
             id="resume-pdf-input"
@@ -95,8 +88,17 @@ export function ResumeUploadCard({ profile }: ResumeUploadCardProps) {
             accept="application/pdf,.pdf"
             disabled={!profile || uploadMutation.isPending}
             onChange={handleFileChange}
-            className="visually-hidden"
+            className="peer visually-hidden"
           />
+          <label
+            htmlFor="resume-pdf-input"
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-indigo-600 ${
+              !profile || uploadMutation.isPending ? 'pointer-events-none opacity-60' : ''
+            }`}
+          >
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            <span>{uploadMutation.isPending ? 'Enviando PDF…' : 'Enviar CV (PDF)'}</span>
+          </label>
         </div>
       </div>
 

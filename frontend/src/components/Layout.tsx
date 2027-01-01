@@ -66,7 +66,7 @@ export function Layout() {
     <div className="flex min-h-screen flex-col bg-slate-50">
       <a
         href="#main-content"
-        className="visually-hidden fixed left-3 top-3 z-50 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-lg"
+        className="visually-hidden-focusable fixed left-3 top-3 z-50 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-lg"
       >
         Pular para o conteúdo principal
       </a>

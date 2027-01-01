@@ -30,8 +30,21 @@
   }
 }
 
+/* Visually hidden utility that stays hidden on focus/active (e.g., custom-labeled inputs, SR-only labels) */
+.visually-hidden {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 /* Visually hidden utility that becomes visible when focused (e.g., skip links) */
-.visually-hidden:where(:not(:focus-within, :active)) {
+.visually-hidden-focusable:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;
   overflow: hidden !important;
