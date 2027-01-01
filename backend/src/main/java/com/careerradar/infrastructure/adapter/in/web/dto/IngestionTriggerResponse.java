@@ -13,6 +13,7 @@ public record IngestionTriggerResponse(
         int totalFetched,
         int totalIngested,
         int totalDuplicatesSkipped,
+        int totalSkippedClosedOrExpired,
         int totalFailed,
         List<SourceBreakdown> sources
 ) {
@@ -27,6 +28,7 @@ public record IngestionTriggerResponse(
                 summary.totalFetched(),
                 summary.totalIngested(),
                 summary.totalDuplicatesSkipped(),
+                summary.totalSkippedClosedOrExpired(),
                 summary.totalFailed(),
                 breakdown
         );
@@ -38,6 +40,7 @@ public record IngestionTriggerResponse(
             int fetched,
             int ingested,
             int duplicatesSkipped,
+            int skippedClosedOrExpired,
             int failed,
             String errorMessage
     ) {
@@ -48,6 +51,7 @@ public record IngestionTriggerResponse(
                     result.fetched(),
                     result.ingested(),
                     result.duplicatesSkipped(),
+                    result.skippedClosedOrExpired(),
                     result.failed(),
                     result.errorMessage()
             );

@@ -1,8 +1,10 @@
 package com.careerradar.infrastructure.adapter.in.web;
 
 import com.careerradar.application.dto.IngestionSummary;
+import com.careerradar.application.dto.ReconciliationSummary;
 import com.careerradar.application.dto.SourceIngestionResult;
 import com.careerradar.application.usecase.IngestJobsUseCase;
+import com.careerradar.application.usecase.ReconcileExpiredJobsUseCase;
 import com.careerradar.domain.exception.EntityNotFoundException;
 import com.careerradar.domain.model.vo.JobMarket;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,11 +31,14 @@ class AdminIngestionControllerTest {
     @Mock
     private IngestJobsUseCase ingestJobsUseCase;
 
+    @Mock
+    private ReconcileExpiredJobsUseCase reconcileExpiredJobsUseCase;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        AdminIngestionController controller = new AdminIngestionController(ingestJobsUseCase);
+        AdminIngestionController controller = new AdminIngestionController(ingestJobsUseCase, reconcileExpiredJobsUseCase);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -46,21 +51,54 @@ class AdminIngestionControllerTest {
                 "corr-123",
                 now,
                 now.plusSeconds(2),
-                10,
+                12,
                 7,
                 3,
+                2,
                 0,
-                List.of(new SourceIngestionResult("remotive", JobMarket.INTERNATIONAL, 10, 7, 3, 0, null))
+                List.of(new SourceIngestionResult("remotive", JobMarket.INTERNATIONAL, 12, 7, 3, 2, 0, null))
         );
         when(ingestJobsUseCase.execute(null)).thenReturn(summary);
 
         mockMvc.perform(post("/api/v1/admin/ingestion/trigger"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.correlationId").value("corr-123"))
-                .andExpect(jsonPath("$.totalFetched").value(10))
+                .andExpect(jsonPath("$.totalFetched").value(12))
                 .andExpect(jsonPath("$.totalIngested").value(7))
                 .andExpect(jsonPath("$.totalDuplicatesSkipped").value(3))
-                .andExpect(jsonPath("$.sources[0].source").value("remotive"));
+                .andExpect(jsonPath("$.totalSkippedClosedOrExpired").value(2))
+                .andExpect(jsonPath("$.sources[0].source").value("remotive"))
+                .andExpect(jsonPath("$.sources[0].skippedClosedOrExpired").value(2));
+    }
+
+    @Test
+    void shouldTriggerReconciliationAndReturnSummary() throws Exception {
+        Instant now = Instant.parse("2026-03-16T12:00:00Z");
+        ReconciliationSummary summary = new ReconciliationSummary(
+                "corr-rec-1",
+                now,
+                now.plusSeconds(5),
+                20,
+                4,
+                3,
+                11,
+                2,
+                0
+        );
+        when(reconcileExpiredJobsUseCase.execute("github-issues-br", true, 50)).thenReturn(summary);
+
+        mockMvc.perform(post("/api/v1/admin/ingestion/reconcile")
+                        .param("source", "github-issues-br")
+                        .param("checkLiveUrls", "true")
+                        .param("limit", "50"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correlationId").value("corr-rec-1"))
+                .andExpect(jsonPath("$.totalChecked").value(20))
+                .andExpect(jsonPath("$.totalArchived").value(7))
+                .andExpect(jsonPath("$.archivedByValidityPolicy").value(4))
+                .andExpect(jsonPath("$.archivedByLiveCheck").value(3))
+                .andExpect(jsonPath("$.stillOpen").value(11))
+                .andExpect(jsonPath("$.unverified").value(2));
     }
 
     @Test

@@ -1,10 +1,12 @@
 package com.careerradar.infrastructure.adapter.in.web;
 
+import com.careerradar.application.usecase.EvaluateJobMatchUseCase;
 import com.careerradar.application.usecase.GetMetricsSummaryUseCase;
 import com.careerradar.application.usecase.IngestJobsUseCase;
 import com.careerradar.application.usecase.ManageApplicationsUseCase;
 import com.careerradar.application.usecase.ManageCandidateProfileUseCase;
 import com.careerradar.application.usecase.QueryJobsUseCase;
+import com.careerradar.application.usecase.ReconcileExpiredJobsUseCase;
 import com.careerradar.infrastructure.config.OpenApiConfig;
 import com.careerradar.infrastructure.config.SecurityConfig;
 import com.careerradar.infrastructure.config.SecurityProperties;
@@ -69,6 +71,9 @@ class OpenApiDocumentationTest {
     private QueryJobsUseCase queryJobsUseCase;
 
     @MockitoBean
+    private EvaluateJobMatchUseCase evaluateJobMatchUseCase;
+
+    @MockitoBean
     private ManageApplicationsUseCase manageApplicationsUseCase;
 
     @MockitoBean
@@ -76,6 +81,9 @@ class OpenApiDocumentationTest {
 
     @MockitoBean
     private IngestJobsUseCase ingestJobsUseCase;
+
+    @MockitoBean
+    private ReconcileExpiredJobsUseCase reconcileExpiredJobsUseCase;
 
     @Test
     void shouldExposeOpenApiSpecDocumentingAllSprint4EndpointsWithoutAuth() throws Exception {
@@ -88,11 +96,14 @@ class OpenApiDocumentationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/profile/resume'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/jobs'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/jobs/{id}'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/jobs/{id}/evaluate'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/jobs/evaluate'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/applications'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/applications'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/applications/{id}'].patch").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/metrics/summary'].get").exists())
-                .andExpect(jsonPath("$.paths['/api/v1/admin/ingestion/trigger'].post").exists());
+                .andExpect(jsonPath("$.paths['/api/v1/admin/ingestion/trigger'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/admin/ingestion/reconcile'].post").exists());
     }
 
     @Test

@@ -85,6 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "management.health.redis.enabled=false",
         "careerradar.ingestion.scheduler.cron=-",
+        "careerradar.ingestion.reconciliation.cron=-",
         "careerradar.matching.consumer.enabled=false",
         "careerradar.alerts.consumer.enabled=true",
         "careerradar.alerts.consumer.retry.max-attempts=2",
@@ -363,6 +364,30 @@ class Sprint4ApiAndAlertsIntegrationTest {
                 .andExpect(jsonPath("$.kanbanFunnel.APPLIED").value(1))
                 .andExpect(jsonPath("$.topMissingSkills[0].skill").value("kafka"))
                 .andExpect(jsonPath("$.topMissingSkills[0].count").value(2));
+
+        // 8. Archiving a closed/expired job hides it from default /api/v1/jobs and active marketTotals,
+        //    while remaining queryable with includeArchived=true
+        brJob.archive(t2.plusSeconds(60));
+        jobPostingRepository.save(brJob);
+
+        mockMvc.perform(get("/api/v1/jobs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-a-jwt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(intlJob.getId().toString()));
+
+        mockMvc.perform(get("/api/v1/jobs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-a-jwt")
+                        .param("includeArchived", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/metrics/summary")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-a-jwt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.marketTotals.nationalBr").value(0))
+                .andExpect(jsonPath("$.marketTotals.international").value(1))
+                .andExpect(jsonPath("$.marketTotals.total").value(1));
     }
 
     @Test

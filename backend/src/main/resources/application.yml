@@ -129,6 +129,18 @@ careerradar:
       cron: "${INGESTION_SCHEDULER_CRON:0 0 */4 * * *}"
       lock-at-least-for: PT1M
       lock-at-most-for: PT15M
+    freshness:
+      max-job-age: ${INGESTION_MAX_JOB_AGE:30d}
+      verify-url-liveness-on-ingestion: ${INGESTION_VERIFY_URL_LIVENESS:true}
+      liveness-connect-timeout: 4s
+      liveness-read-timeout: 6s
+    reconciliation:
+      enabled: ${RECONCILIATION_SCHEDULER_ENABLED:true}
+      cron: "${RECONCILIATION_SCHEDULER_CRON:0 30 */6 * * *}"
+      batch-size: ${RECONCILIATION_BATCH_SIZE:200}
+      check-live-urls: ${RECONCILIATION_CHECK_LIVE_URLS:true}
+      lock-at-least-for: PT1M
+      lock-at-most-for: PT15M
     http:
       connect-timeout: 5s
       read-timeout: 15s

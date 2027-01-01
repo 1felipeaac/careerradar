@@ -27,6 +27,9 @@ class MicrometerJobMetricsAdapterTest {
         adapter.recordJobIngested("github-br", JobMarket.NATIONAL_BR);
         adapter.recordJobIngested("remotive", JobMarket.INTERNATIONAL);
 
+        adapter.recordJobSkipped("github-issues-br", JobMarket.NATIONAL_BR, "closed_label");
+        adapter.recordJobArchived("greenhouse", JobMarket.INTERNATIONAL, "remote_closed");
+
         adapter.recordJobMatched(JobMarket.NATIONAL_BR);
         adapter.recordJobMatched(JobMarket.INTERNATIONAL);
 
@@ -38,6 +41,8 @@ class MicrometerJobMetricsAdapterTest {
         assertThat(scrape)
                 .contains("careerradar_jobs_ingested_total{market=\"NATIONAL_BR\",source=\"github-br\"} 2.0")
                 .contains("careerradar_jobs_ingested_total{market=\"INTERNATIONAL\",source=\"remotive\"} 1.0")
+                .contains("careerradar_jobs_skipped_total{market=\"NATIONAL_BR\",reason=\"closed_label\",source=\"github-issues-br\"} 1.0")
+                .contains("careerradar_jobs_archived_total{market=\"INTERNATIONAL\",reason=\"remote_closed\",source=\"greenhouse\"} 1.0")
                 .contains("careerradar_jobs_matched_total{market=\"NATIONAL_BR\"} 1.0")
                 .contains("careerradar_jobs_matched_total{market=\"INTERNATIONAL\"} 1.0")
                 .contains("careerradar_ai_eval_duration_seconds_count{market=\"INTERNATIONAL\",outcome=\"success\"} 1")

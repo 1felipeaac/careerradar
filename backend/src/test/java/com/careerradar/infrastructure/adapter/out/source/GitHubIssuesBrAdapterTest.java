@@ -15,6 +15,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +30,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class GitHubIssuesBrAdapterTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Clock fixedClock = Clock.fixed(Instant.parse("2026-03-16T12:00:00Z"), ZoneOffset.UTC);
 
     @Test
     void shouldFetchAndMapGitHubBrIssuesAndSkipPullRequests() {
@@ -70,11 +74,22 @@ class GitHubIssuesBrAdapterTest {
                   {
                     "id": 1002,
                     "number": 43,
+                    "state": "open",
                     "title": "Pull Request should be ignored",
                     "body": "PR body",
                     "html_url": "https://github.com/backend-br/vagas/pull/43",
                     "created_at": "2026-03-10T15:00:00Z",
                     "pull_request": { "url": "https://api.github.com/repos/backend-br/vagas/pulls/43" },
+                    "labels": []
+                  },
+                  {
+                    "id": 1003,
+                    "number": 44,
+                    "state": "closed",
+                    "title": "Closed issue should be skipped",
+                    "body": "Already closed",
+                    "html_url": "https://github.com/backend-br/vagas/issues/44",
+                    "created_at": "2026-03-10T16:00:00Z",
                     "labels": []
                   }
                 ]
@@ -100,16 +115,16 @@ class GitHubIssuesBrAdapterTest {
                 ]
                 """;
 
-        server.expect(requestTo("https://api.github.com/repos/backend-br/vagas/issues?state=open&per_page=30"))
+        server.expect(requestTo("https://api.github.com/repos/backend-br/vagas/issues?state=open&sort=created&direction=desc&per_page=30&since=2026-02-14T12:00:00Z"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer ghp_test_token"))
                 .andRespond(withSuccess(backendIssuesJson, MediaType.APPLICATION_JSON));
 
-        server.expect(requestTo("https://api.github.com/repos/frontendbr/vagas/issues?state=open&per_page=30"))
+        server.expect(requestTo("https://api.github.com/repos/frontendbr/vagas/issues?state=open&sort=created&direction=desc&per_page=30&since=2026-02-14T12:00:00Z"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(frontendIssuesJson, MediaType.APPLICATION_JSON));
 
-        GitHubIssuesBrAdapter adapter = new GitHubIssuesBrAdapter(builder, properties, objectMapper);
+        GitHubIssuesBrAdapter adapter = new GitHubIssuesBrAdapter(builder, properties, objectMapper, fixedClock);
         List<RawJobListing> jobs = adapter.fetchJobs();
 
         server.verify();
@@ -159,15 +174,16 @@ class GitHubIssuesBrAdapterTest {
                 )
         );
 
-        server.expect(requestTo("https://api.github.com/repos/backend-br/vagas/issues?state=open&per_page=30"))
+        server.expect(requestTo("https://api.github.com/repos/backend-br/vagas/issues?state=open&sort=created&direction=desc&per_page=30&since=2026-02-14T12:00:00Z"))
                 .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 
-        server.expect(requestTo("https://api.github.com/repos/soujava/vagas-java/issues?state=open&per_page=30"))
+        server.expect(requestTo("https://api.github.com/repos/soujava/vagas-java/issues?state=open&sort=created&direction=desc&per_page=30&since=2026-02-14T12:00:00Z"))
                 .andRespond(withSuccess("""
                         [
                           {
                             "id": 3001,
                             "number": 7,
+                            "state": "open",
                             "title": "Java Senior Remoto @ SouJava Partner",
                             "body": "Java 21 + Spring Boot",
                             "html_url": "https://github.com/soujava/vagas-java/issues/7",
@@ -178,7 +194,7 @@ class GitHubIssuesBrAdapterTest {
                         ]
                         """, MediaType.APPLICATION_JSON));
 
-        GitHubIssuesBrAdapter adapter = new GitHubIssuesBrAdapter(builder, properties, objectMapper);
+        GitHubIssuesBrAdapter adapter = new GitHubIssuesBrAdapter(builder, properties, objectMapper, fixedClock);
         List<RawJobListing> jobs = adapter.fetchJobs();
 
         server.verify();

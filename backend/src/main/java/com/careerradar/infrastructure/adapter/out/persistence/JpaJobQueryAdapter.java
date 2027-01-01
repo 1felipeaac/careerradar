@@ -84,6 +84,9 @@ public class JpaJobQueryAdapter implements JobQueryPort {
 
         fromAndWhere.append(" WHERE 1 = 1 ");
 
+        if (!criteria.includeArchived()) {
+            fromAndWhere.append(" AND jp.status <> 'ARCHIVED' ");
+        }
         if (criteria.market() != null) {
             fromAndWhere.append(" AND jp.market = :market ");
             params.put("market", criteria.market().name());

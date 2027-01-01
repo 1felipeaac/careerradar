@@ -67,6 +67,7 @@ import static org.mockito.Mockito.when;
 @Testcontainers
 @TestPropertySource(properties = {
         "careerradar.ingestion.scheduler.cron=-",
+        "careerradar.ingestion.reconciliation.cron=-",
         "careerradar.matching.consumer.enabled=true",
         "careerradar.alerts.consumer.enabled=false",
         "careerradar.matching.consumer.retry.max-attempts=3",

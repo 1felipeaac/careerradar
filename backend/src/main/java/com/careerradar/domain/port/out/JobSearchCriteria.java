@@ -20,11 +20,28 @@ public record JobSearchCriteria(
         JobSortField sortBy,
         SortDirection sortDirection,
         int page,
-        int size
+        int size,
+        boolean includeArchived
 ) {
     public static final int DEFAULT_PAGE = 0;
     public static final int DEFAULT_SIZE = 20;
     public static final int MAX_SIZE = 100;
+
+    public JobSearchCriteria(
+            JobMarket market,
+            WorkModel workModel,
+            ContractType contractType,
+            EnglishRequirement englishLevel,
+            Integer minScore,
+            String skill,
+            String search,
+            JobSortField sortBy,
+            SortDirection sortDirection,
+            int page,
+            int size
+    ) {
+        this(market, workModel, contractType, englishLevel, minScore, skill, search, sortBy, sortDirection, page, size, false);
+    }
 
     public JobSearchCriteria {
         if (minScore != null && (minScore < MatchScore.MIN_VALUE || minScore > MatchScore.MAX_VALUE)) {

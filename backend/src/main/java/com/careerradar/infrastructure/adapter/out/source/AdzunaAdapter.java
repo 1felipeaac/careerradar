@@ -41,6 +41,7 @@ public class AdzunaAdapter implements JobSourceClient {
 
     private final RestClient restClient;
     private final IngestionProperties.AdzunaProperties properties;
+    private final int maxDaysOld;
     private final ObjectMapper objectMapper;
 
     public AdzunaAdapter(
@@ -49,6 +50,7 @@ public class AdzunaAdapter implements JobSourceClient {
             ObjectMapper objectMapper
     ) {
         this.properties = ingestionProperties.sources().adzuna();
+        this.maxDaysOld = ingestionProperties.freshness().maxJobAgeDays();
         this.objectMapper = objectMapper;
         this.restClient = restClientBuilder
                 .baseUrl(this.properties.baseUrl())
@@ -97,6 +99,8 @@ public class AdzunaAdapter implements JobSourceClient {
                             .queryParam("app_key", properties.appKey())
                             .queryParam("results_per_page", properties.resultsPerPage())
                             .queryParam("what", properties.query())
+                            .queryParam("max_days_old", maxDaysOld)
+                            .queryParam("sort_by", "date")
                             .queryParam("content-type", "application/json")
                             .build(country))
                     .retrieve()

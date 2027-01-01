@@ -49,6 +49,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +67,8 @@ import static org.mockito.Mockito.when;
 @Import(JobIngestionIntegrationTest.StubJobSourceConfig.class)
 @TestPropertySource(properties = {
         "careerradar.ingestion.scheduler.cron=-",
+        "careerradar.ingestion.reconciliation.cron=-",
+        "careerradar.ingestion.freshness.verify-url-liveness-on-ingestion=false",
         "careerradar.matching.consumer.enabled=false",
         "careerradar.alerts.consumer.enabled=false",
         "careerradar.ingestion.sources.github-br.enabled=false",
@@ -254,6 +257,7 @@ class JobIngestionIntegrationTest {
 
                 @Override
                 public List<RawJobListing> fetchJobs() {
+                    Instant recent = Instant.now().minus(Duration.ofDays(1));
                     return List.of(
                             new RawJobListing(
                                     "stub-test-source",
@@ -270,7 +274,7 @@ class JobIngestionIntegrationTest {
                                     SeniorityLevel.MID,
                                     SalaryRange.of(new BigDecimal("11000"), new BigDecimal("15000"), Currency.BRL),
                                     Set.of("Java", "Spring Boot", "CLT"),
-                                    Instant.parse("2026-03-15T12:00:00Z"),
+                                    recent,
                                     "{\"id\":\"br-001\",\"market\":\"NATIONAL_BR\"}"
                             ),
                             new RawJobListing(
@@ -288,7 +292,7 @@ class JobIngestionIntegrationTest {
                                     SeniorityLevel.SENIOR,
                                     SalaryRange.of(new BigDecimal("95000"), new BigDecimal("125000"), Currency.USD),
                                     Set.of("Java", "AWS", "Docker"),
-                                    Instant.parse("2026-03-15T15:00:00Z"),
+                                    recent,
                                     "{\"id\":\"intl-001\",\"market\":\"INTERNATIONAL\"}"
                             )
                     );

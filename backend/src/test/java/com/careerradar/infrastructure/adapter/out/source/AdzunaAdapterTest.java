@@ -78,7 +78,7 @@ class AdzunaAdapterTest {
                 )
         );
 
-        server.expect(requestTo("https://api.adzuna.com/v1/api/jobs/br/search/1?app_id=test-app-id&app_key=test-app-key&results_per_page=10&what=java&content-type=application/json"))
+        server.expect(requestTo("https://api.adzuna.com/v1/api/jobs/br/search/1?app_id=test-app-id&app_key=test-app-key&results_per_page=10&what=java&max_days_old=30&sort_by=date&content-type=application/json"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess("""
                         {
@@ -100,7 +100,7 @@ class AdzunaAdapterTest {
                         }
                         """, MediaType.APPLICATION_JSON));
 
-        server.expect(requestTo("https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=test-app-id&app_key=test-app-key&results_per_page=10&what=java&content-type=application/json"))
+        server.expect(requestTo("https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=test-app-id&app_key=test-app-key&results_per_page=10&what=java&max_days_old=30&sort_by=date&content-type=application/json"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess("""
                         {

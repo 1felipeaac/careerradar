@@ -8,6 +8,7 @@ public record SourceIngestionResult(
         int fetched,
         int ingested,
         int duplicatesSkipped,
+        int skippedClosedOrExpired,
         int failed,
         String errorMessage
 ) {

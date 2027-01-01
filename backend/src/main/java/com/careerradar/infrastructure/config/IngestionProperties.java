@@ -2,6 +2,7 @@ package com.careerradar.infrastructure.config;
 
 import com.careerradar.domain.model.vo.JobMarket;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 import java.time.Duration;
 import java.util.List;
@@ -10,12 +11,58 @@ import java.util.List;
 public record IngestionProperties(
         SchedulerProperties scheduler,
         HttpProperties http,
-        SourcesProperties sources
+        SourcesProperties sources,
+        FreshnessProperties freshness,
+        ReconciliationProperties reconciliation
 ) {
+    @ConstructorBinding
     public IngestionProperties {
         scheduler = scheduler != null ? scheduler : new SchedulerProperties(true, "0 0 */4 * * *", Duration.ofMinutes(1), Duration.ofMinutes(15));
         http = http != null ? http : new HttpProperties(Duration.ofSeconds(5), Duration.ofSeconds(15));
         sources = sources != null ? sources : new SourcesProperties(null, null, null, null);
+        freshness = freshness != null ? freshness : new FreshnessProperties(Duration.ofDays(30), true, Duration.ofSeconds(4), Duration.ofSeconds(6));
+        reconciliation = reconciliation != null ? reconciliation : new ReconciliationProperties(true, "0 30 */6 * * *", 200, true, Duration.ofMinutes(1), Duration.ofMinutes(15));
+    }
+
+    public IngestionProperties(
+            SchedulerProperties scheduler,
+            HttpProperties http,
+            SourcesProperties sources
+    ) {
+        this(scheduler, http, sources, null, null);
+    }
+
+    public record FreshnessProperties(
+            Duration maxJobAge,
+            boolean verifyUrlLivenessOnIngestion,
+            Duration livenessConnectTimeout,
+            Duration livenessReadTimeout
+    ) {
+        public FreshnessProperties {
+            maxJobAge = (maxJobAge == null || maxJobAge.isNegative()) ? Duration.ofDays(30) : maxJobAge;
+            livenessConnectTimeout = livenessConnectTimeout != null ? livenessConnectTimeout : Duration.ofSeconds(4);
+            livenessReadTimeout = livenessReadTimeout != null ? livenessReadTimeout : Duration.ofSeconds(6);
+        }
+
+        public int maxJobAgeDays() {
+            return (int) Math.max(1L, maxJobAge.toDays());
+        }
+    }
+
+    public record ReconciliationProperties(
+            boolean enabled,
+            String cron,
+            int batchSize,
+            boolean checkLiveUrls,
+            Duration lockAtLeastFor,
+            Duration lockAtMostFor
+    ) {
+        public ReconciliationProperties {
+            cron = (cron == null || cron.isBlank()) ? "0 30 */6 * * *" : cron;
+            batchSize = batchSize > 0 ? Math.min(batchSize, 1000) : 200;
+            lockAtLeastFor = lockAtLeastFor != null ? lockAtLeastFor : Duration.ofMinutes(1);
+            lockAtMostFor = lockAtMostFor != null ? lockAtMostFor : Duration.ofMinutes(15);
+        }
     }
 
     public record SchedulerProperties(

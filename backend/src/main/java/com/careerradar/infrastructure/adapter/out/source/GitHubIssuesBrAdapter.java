@@ -21,7 +21,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -43,15 +46,20 @@ public class GitHubIssuesBrAdapter implements JobSourceClient {
 
     private final RestClient restClient;
     private final IngestionProperties.GitHubBrProperties properties;
+    private final Duration maxJobAge;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     public GitHubIssuesBrAdapter(
             RestClient.Builder restClientBuilder,
             IngestionProperties ingestionProperties,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            Clock clock
     ) {
         this.properties = ingestionProperties.sources().githubBr();
+        this.maxJobAge = ingestionProperties.freshness().maxJobAge();
         this.objectMapper = objectMapper;
+        this.clock = clock != null ? clock : Clock.systemUTC();
 
         RestClient.Builder builder = restClientBuilder
                 .baseUrl(this.properties.baseUrl())
@@ -95,8 +103,23 @@ public class GitHubIssuesBrAdapter implements JobSourceClient {
 
     private void fetchRepositoryIssues(String owner, String repo, List<RawJobListing> results) {
         try {
+            String sinceParam = (maxJobAge != null && !maxJobAge.isZero())
+                    ? clock.instant().minus(maxJobAge).truncatedTo(ChronoUnit.SECONDS).toString()
+                    : null;
+
             List<JsonNode> rawIssues = restClient.get()
-                    .uri("/repos/{owner}/{repo}/issues?state=open&per_page={perPage}", owner, repo, properties.perPage())
+                    .uri(uriBuilder -> {
+                        var builder = uriBuilder
+                                .path("/repos/{owner}/{repo}/issues")
+                                .queryParam("state", "open")
+                                .queryParam("sort", "created")
+                                .queryParam("direction", "desc")
+                                .queryParam("per_page", properties.perPage());
+                        if (sinceParam != null) {
+                            builder.queryParam("since", sinceParam);
+                        }
+                        return builder.build(owner, repo);
+                    })
                     .retrieve()
                     .body(new ParameterizedTypeReference<>() {});
 
@@ -112,6 +135,9 @@ public class GitHubIssuesBrAdapter implements JobSourceClient {
                 GitHubIssuePayload issue = objectMapper.treeToValue(issueNode, GitHubIssuePayload.class);
                 if (issue == null || issue.title() == null || issue.title().isBlank()
                         || issue.htmlUrl() == null || issue.htmlUrl().isBlank()) {
+                    continue;
+                }
+                if (issue.state() != null && !"open".equalsIgnoreCase(issue.state().trim())) {
                     continue;
                 }
                 results.add(toRawJobListing(owner, repo, issue, issueNode));
@@ -206,6 +232,7 @@ public class GitHubIssuesBrAdapter implements JobSourceClient {
     record GitHubIssuePayload(
             long id,
             long number,
+            String state,
             String title,
             String body,
             @JsonProperty("html_url") String htmlUrl,

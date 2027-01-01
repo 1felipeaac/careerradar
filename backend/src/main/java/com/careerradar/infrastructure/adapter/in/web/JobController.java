@@ -1,5 +1,8 @@
 package com.careerradar.infrastructure.adapter.in.web;
 
+import com.careerradar.application.dto.BatchEvaluationSummary;
+import com.careerradar.application.dto.ManualEvaluationResult;
+import com.careerradar.application.usecase.EvaluateJobMatchUseCase;
 import com.careerradar.application.usecase.QueryJobsUseCase;
 import com.careerradar.domain.exception.InvalidDomainValueException;
 import com.careerradar.domain.model.vo.ContractType;
@@ -11,8 +14,10 @@ import com.careerradar.domain.model.vo.WorkModel;
 import com.careerradar.domain.port.out.JobSearchCriteria;
 import com.careerradar.domain.port.out.JobWithMatch;
 import com.careerradar.domain.port.out.PageResult;
+import com.careerradar.infrastructure.adapter.in.web.dto.BatchJobEvaluationResponse;
 import com.careerradar.infrastructure.adapter.in.web.dto.JobDetailResponse;
 import com.careerradar.infrastructure.adapter.in.web.dto.JobSummaryResponse;
+import com.careerradar.infrastructure.adapter.in.web.dto.ManualJobEvaluationResponse;
 import com.careerradar.infrastructure.adapter.in.web.dto.PagedResponse;
 import com.careerradar.infrastructure.config.OpenApiConfig;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +35,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,14 +45,19 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/jobs")
-@Tag(name = "Jobs", description = "Search, filter, and inspect multi-market job opportunities and match evaluations")
+@Tag(name = "Jobs", description = "Search, filter, inspect, and manually evaluate multi-market job opportunities")
 @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH_SCHEME)
 public class JobController {
 
     private final QueryJobsUseCase queryJobsUseCase;
+    private final EvaluateJobMatchUseCase evaluateJobMatchUseCase;
 
-    public JobController(QueryJobsUseCase queryJobsUseCase) {
+    public JobController(
+            QueryJobsUseCase queryJobsUseCase,
+            EvaluateJobMatchUseCase evaluateJobMatchUseCase
+    ) {
         this.queryJobsUseCase = queryJobsUseCase;
+        this.evaluateJobMatchUseCase = evaluateJobMatchUseCase;
     }
 
     @GetMapping
@@ -82,7 +93,9 @@ public class JobController {
             @Parameter(description = "Zero-based page index")
             @RequestParam(name = "page", defaultValue = "0") int page,
             @Parameter(description = "Page size (1-100)")
-            @RequestParam(name = "size", defaultValue = "20") int size
+            @RequestParam(name = "size", defaultValue = "20") int size,
+            @Parameter(description = "When true, includes closed/expired ARCHIVED postings (defaults to false)")
+            @RequestParam(name = "includeArchived", defaultValue = "false") boolean includeArchived
     ) {
         ParsedSort parsedSort = parseSort(sort);
         JobSearchCriteria criteria = new JobSearchCriteria(
@@ -96,7 +109,8 @@ public class JobController {
                 parsedSort.field(),
                 parsedSort.direction(),
                 page,
-                size
+                size,
+                includeArchived
         );
 
         PageResult<JobWithMatch> result = queryJobsUseCase.searchJobs(jwt.getSubject(), criteria);
@@ -121,6 +135,73 @@ public class JobController {
     ) {
         JobWithMatch detail = queryJobsUseCase.getJobDetail(jwt.getSubject(), id);
         return ResponseEntity.ok(JobDetailResponse.from(detail));
+    }
+
+    @PostMapping("/{id}/evaluate")
+    @Operation(
+            summary = "Manually evaluate or recalculate match for a specific job",
+            description = "Runs the two-stage matching pipeline for a specific job against the authenticated candidate's profile."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Job match evaluated (or returned as prefilter-rejected / already evaluated)"),
+            @ApiResponse(responseCode = "401", description = "Unauthorized",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "Candidate profile or job posting not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "Job posting is archived and cannot be evaluated",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "502", description = "AI provider rejected the evaluation request",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "AI provider temporarily unavailable or rate-limited",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class)))
+    })
+    public ResponseEntity<ManualJobEvaluationResponse> evaluateJob(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("id") UUID id,
+            @Parameter(description = "When true (default), recalculates match even if an evaluation already exists")
+            @RequestParam(name = "force", defaultValue = "true") boolean force,
+            @Parameter(description = "When true, skips Stage 1 deterministic prefilter and sends directly to AI")
+            @RequestParam(name = "bypassPrefilter", defaultValue = "false") boolean bypassPrefilter
+    ) {
+        ManualEvaluationResult result = evaluateJobMatchUseCase.evaluateForCandidate(
+                jwt.getSubject(),
+                id,
+                force,
+                bypassPrefilter
+        );
+        return ResponseEntity.ok(ManualJobEvaluationResponse.from(result));
+    }
+
+    @PostMapping("/evaluate")
+    @Operation(
+            summary = "Manually evaluate recent jobs in batch for the authenticated candidate",
+            description = "Evaluates recent non-archived jobs against the authenticated candidate's profile. By default evaluates only jobs not yet evaluated for this candidate."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Batch evaluation completed with summary counts"),
+            @ApiResponse(responseCode = "400", description = "Invalid limit parameter (must be between 1 and 100)",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "401", description = "Unauthorized",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "Candidate profile not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(implementation = ProblemDetail.class)))
+    })
+    public ResponseEntity<BatchJobEvaluationResponse> evaluateJobsBatch(
+            @AuthenticationPrincipal Jwt jwt,
+            @Parameter(description = "When true, recalculates jobs that already have an evaluation for this candidate")
+            @RequestParam(name = "force", defaultValue = "false") boolean force,
+            @Parameter(description = "When true, also re-checks jobs previously marked as REJECTED_PREFILTER")
+            @RequestParam(name = "includeRejectedPrefilter", defaultValue = "false") boolean includeRejectedPrefilter,
+            @Parameter(description = "Maximum number of recent jobs to process (1-100)")
+            @RequestParam(name = "limit", defaultValue = "20") int limit
+    ) {
+        BatchEvaluationSummary summary = evaluateJobMatchUseCase.evaluateBatchForCandidate(
+                jwt.getSubject(),
+                force,
+                includeRejectedPrefilter,
+                limit
+        );
+        return ResponseEntity.ok(BatchJobEvaluationResponse.from(summary));
     }
 
     private static ParsedSort parseSort(String sortParam) {

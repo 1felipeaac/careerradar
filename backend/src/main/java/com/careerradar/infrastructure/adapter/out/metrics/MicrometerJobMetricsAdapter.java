@@ -20,12 +20,15 @@ import java.util.Locale;
 public class MicrometerJobMetricsAdapter implements JobMetricsPort {
 
     public static final String JOBS_INGESTED_METRIC = "careerradar.jobs.ingested";
+    public static final String JOBS_SKIPPED_METRIC = "careerradar.jobs.skipped";
+    public static final String JOBS_ARCHIVED_METRIC = "careerradar.jobs.archived";
     public static final String JOBS_MATCHED_METRIC = "careerradar.jobs.matched";
     public static final String AI_EVAL_DURATION_METRIC = "careerradar.ai.eval.duration";
 
     private static final String TAG_SOURCE = "source";
     private static final String TAG_MARKET = "market";
     private static final String TAG_OUTCOME = "outcome";
+    private static final String TAG_REASON = "reason";
 
     private final MeterRegistry meterRegistry;
 
@@ -39,6 +42,28 @@ public class MicrometerJobMetricsAdapter implements JobMetricsPort {
                 .description("Total number of unique job postings ingested per source and market")
                 .tag(TAG_SOURCE, normalizeTag(source))
                 .tag(TAG_MARKET, normalizeMarket(market))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    @Override
+    public void recordJobSkipped(String source, JobMarket market, String reason) {
+        Counter.builder(JOBS_SKIPPED_METRIC)
+                .description("Total number of closed, expired, or unavailable listings skipped during ingestion")
+                .tag(TAG_SOURCE, normalizeTag(source))
+                .tag(TAG_MARKET, normalizeMarket(market))
+                .tag(TAG_REASON, normalizeTag(reason))
+                .register(meterRegistry)
+                .increment();
+    }
+
+    @Override
+    public void recordJobArchived(String source, JobMarket market, String reason) {
+        Counter.builder(JOBS_ARCHIVED_METRIC)
+                .description("Total number of existing job postings archived due to expiration or closure")
+                .tag(TAG_SOURCE, normalizeTag(source))
+                .tag(TAG_MARKET, normalizeMarket(market))
+                .tag(TAG_REASON, normalizeTag(reason))
                 .register(meterRegistry)
                 .increment();
     }

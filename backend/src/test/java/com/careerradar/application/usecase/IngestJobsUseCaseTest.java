@@ -12,12 +12,15 @@ import com.careerradar.domain.model.vo.JobMarket;
 import com.careerradar.domain.model.vo.SeniorityLevel;
 import com.careerradar.domain.model.vo.WorkModel;
 import com.careerradar.domain.port.out.DocumentStoragePort;
+import com.careerradar.domain.port.out.JobAvailabilityCheckResult;
+import com.careerradar.domain.port.out.JobAvailabilityVerifierPort;
 import com.careerradar.domain.port.out.JobDeduplicationPort;
 import com.careerradar.domain.port.out.JobEventPublisher;
 import com.careerradar.domain.port.out.JobMetricsPort;
 import com.careerradar.domain.port.out.JobPostingRepository;
 import com.careerradar.domain.port.out.JobSourceClient;
 import com.careerradar.domain.port.out.RawJobListing;
+import com.careerradar.domain.service.JobListingValidityPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +29,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -59,19 +63,26 @@ class IngestJobsUseCaseTest {
     @Mock
     private JobMetricsPort jobMetricsPort;
 
+    @Mock
+    private JobAvailabilityVerifierPort availabilityVerifier;
+
     private Clock fixedClock;
+    private JobPostingIngestionService ingestionService;
     private IngestJobsUseCase useCase;
 
     @BeforeEach
     void setUp() {
         fixedClock = Clock.fixed(Instant.parse("2026-03-16T10:00:00Z"), ZoneOffset.UTC);
-        JobPostingIngestionService ingestionService = new JobPostingIngestionService(jobPostingRepository, documentStoragePort);
+        ingestionService = new JobPostingIngestionService(jobPostingRepository, documentStoragePort);
         useCase = new IngestJobsUseCase(
                 List.of(sourceClient),
                 deduplicationPort,
                 ingestionService,
                 jobEventPublisher,
                 jobMetricsPort,
+                new JobListingValidityPolicy(Duration.ofDays(30)),
+                availabilityVerifier,
+                false,
                 fixedClock
         );
     }
@@ -129,6 +140,78 @@ class IngestJobsUseCaseTest {
         verify(deduplicationPort).markAsSeen(fingerprint);
         verify(jobEventPublisher, never()).publishJobIngested(any());
         verify(jobMetricsPort, never()).recordJobIngested(any(), any());
+    }
+
+    @Test
+    void shouldSkipClosedAndExpiredListingsBeforePersistingAndCacheTheirFingerprints() {
+        RawJobListing staleListing = new RawJobListing(
+                "remotive", "ext-old", "Old Java Role", "Acme Global", "Remote",
+                "Java 21", "https://remotive.com/jobs/ext-old",
+                JobMarket.INTERNATIONAL, WorkModel.REMOTE, ContractType.CONTRACTOR_B2B,
+                EnglishRequirement.B2, SeniorityLevel.SENIOR, null,
+                Set.of("java"), Instant.parse("2026-01-01T12:00:00Z"), "{}"
+        );
+        RawJobListing closedListing = new RawJobListing(
+                "github-issues-br", "repo#10", "[ENCERRADA] Java Dev", "FinTech", "Remoto",
+                "Vaga encerrada", "https://github.com/backend-br/vagas/issues/10",
+                JobMarket.NATIONAL_BR, WorkModel.REMOTE, ContractType.CLT,
+                EnglishRequirement.NONE_PT_BR, SeniorityLevel.MID, null,
+                Set.of("java", "vaga encerrada"), Instant.parse("2026-03-15T12:00:00Z"), "{}"
+        );
+
+        when(sourceClient.sourceName()).thenReturn("remotive");
+        when(sourceClient.supportedMarket()).thenReturn(JobMarket.INTERNATIONAL);
+        when(sourceClient.fetchJobs()).thenReturn(List.of(staleListing, closedListing));
+        when(deduplicationPort.isAlreadySeen(any())).thenReturn(false);
+
+        IngestionSummary summary = useCase.execute();
+
+        assertThat(summary.totalFetched()).isEqualTo(2);
+        assertThat(summary.totalIngested()).isZero();
+        assertThat(summary.totalSkippedClosedOrExpired()).isEqualTo(2);
+        verify(jobPostingRepository, never()).save(any());
+        verify(documentStoragePort, never()).store(any(), any(), any());
+        verify(jobEventPublisher, never()).publishJobIngested(any());
+        verify(jobMetricsPort).recordJobSkipped("remotive", JobMarket.INTERNATIONAL, "expired_age");
+        verify(jobMetricsPort).recordJobSkipped("github-issues-br", JobMarket.NATIONAL_BR, "closed_label");
+    }
+
+    @Test
+    void shouldSkipAggregatorListingWhenLiveUrlCheckReturnsClosedAndPersistWhenUnknown() {
+        IngestJobsUseCase liveCheckingUseCase = new IngestJobsUseCase(
+                List.of(sourceClient),
+                deduplicationPort,
+                ingestionService,
+                jobEventPublisher,
+                jobMetricsPort,
+                new JobListingValidityPolicy(Duration.ofDays(30)),
+                availabilityVerifier,
+                true,
+                fixedClock
+        );
+
+        RawJobListing deadUrlListing = sampleListing("ext-dead", "Dead Aggregator Job");
+        RawJobListing wafListing = sampleListing("ext-waf", "WAF Protected Job");
+
+        when(sourceClient.sourceName()).thenReturn("remotive");
+        when(sourceClient.supportedMarket()).thenReturn(JobMarket.INTERNATIONAL);
+        when(sourceClient.fetchJobs()).thenReturn(List.of(deadUrlListing, wafListing));
+        when(deduplicationPort.isAlreadySeen(any())).thenReturn(false);
+        when(availabilityVerifier.checkAvailability("remotive", "ext-dead", deadUrlListing.sourceUrl()))
+                .thenReturn(JobAvailabilityCheckResult.closed("HTTP 404"));
+        when(availabilityVerifier.checkAvailability("remotive", "ext-waf", wafListing.sourceUrl()))
+                .thenReturn(JobAvailabilityCheckResult.unknown("HTTP 403"));
+        when(jobPostingRepository.existsByFingerprint(any())).thenReturn(false);
+        when(documentStoragePort.store(any(), any(), any())).thenReturn("snapshots/key.json");
+        when(jobPostingRepository.save(any(JobPosting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        IngestionSummary summary = liveCheckingUseCase.execute();
+
+        assertThat(summary.totalFetched()).isEqualTo(2);
+        assertThat(summary.totalIngested()).isEqualTo(1);
+        assertThat(summary.totalSkippedClosedOrExpired()).isEqualTo(1);
+        verify(jobMetricsPort).recordJobSkipped("remotive", JobMarket.INTERNATIONAL, "remote_closed");
+        verify(jobMetricsPort).recordJobIngested("remotive", JobMarket.INTERNATIONAL);
     }
 
     private RawJobListing sampleListing(String externalId, String title) {

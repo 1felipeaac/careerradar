@@ -1,15 +1,19 @@
 package com.careerradar.infrastructure.adapter.in.web;
 
 import com.careerradar.application.dto.ApplicationWithJob;
+import com.careerradar.application.dto.BatchEvaluationSummary;
 import com.careerradar.application.dto.IngestionSummary;
+import com.careerradar.application.dto.ManualEvaluationResult;
 import com.careerradar.application.dto.MetricsSummary;
 import com.careerradar.application.dto.ResumeUploadResult;
 import com.careerradar.application.dto.SourceIngestionResult;
+import com.careerradar.application.usecase.EvaluateJobMatchUseCase;
 import com.careerradar.application.usecase.GetMetricsSummaryUseCase;
 import com.careerradar.application.usecase.IngestJobsUseCase;
 import com.careerradar.application.usecase.ManageApplicationsUseCase;
 import com.careerradar.application.usecase.ManageCandidateProfileUseCase;
 import com.careerradar.application.usecase.QueryJobsUseCase;
+import com.careerradar.application.usecase.ReconcileExpiredJobsUseCase;
 import com.careerradar.domain.exception.InvalidDomainValueException;
 import com.careerradar.domain.exception.UnauthorizedAccessException;
 import com.careerradar.domain.model.entity.ApplicationTracker;
@@ -23,6 +27,7 @@ import com.careerradar.domain.model.vo.EnglishRequirement;
 import com.careerradar.domain.model.vo.JobFingerprint;
 import com.careerradar.domain.model.vo.JobMarket;
 import com.careerradar.domain.model.vo.JobSortField;
+import com.careerradar.domain.model.vo.JobStatus;
 import com.careerradar.domain.model.vo.MatchScore;
 import com.careerradar.domain.model.vo.SalaryRange;
 import com.careerradar.domain.model.vo.SeniorityLevel;
@@ -31,6 +36,7 @@ import com.careerradar.domain.model.vo.WorkModel;
 import com.careerradar.domain.port.out.JobSearchCriteria;
 import com.careerradar.domain.port.out.JobWithMatch;
 import com.careerradar.domain.port.out.PageResult;
+import com.careerradar.infrastructure.adapter.out.ai.AiTransientException;
 import com.careerradar.infrastructure.config.SecurityConfig;
 import com.careerradar.infrastructure.config.SecurityProperties;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,6 +116,9 @@ class Sprint4SecurityAndWebMvcTest {
     private QueryJobsUseCase queryJobsUseCase;
 
     @MockitoBean
+    private EvaluateJobMatchUseCase evaluateJobMatchUseCase;
+
+    @MockitoBean
     private ManageApplicationsUseCase manageApplicationsUseCase;
 
     @MockitoBean
@@ -117,6 +126,9 @@ class Sprint4SecurityAndWebMvcTest {
 
     @MockitoBean
     private IngestJobsUseCase ingestJobsUseCase;
+
+    @MockitoBean
+    private ReconcileExpiredJobsUseCase reconcileExpiredJobsUseCase;
 
     @BeforeEach
     void setUpJwtDecoder() {
@@ -145,6 +157,12 @@ class Sprint4SecurityAndWebMvcTest {
 
         mockMvc.perform(post("/api/v1/admin/ingestion/trigger"))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/jobs/evaluate"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/evaluate", UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -165,8 +183,8 @@ class Sprint4SecurityAndWebMvcTest {
                 "corr-admin",
                 NOW,
                 NOW.plusSeconds(1),
-                5, 3, 2, 0,
-                List.of(new SourceIngestionResult("remotive", JobMarket.INTERNATIONAL, 5, 3, 2, 0, null))
+                5, 3, 2, 0, 0,
+                List.of(new SourceIngestionResult("remotive", JobMarket.INTERNATIONAL, 5, 3, 2, 0, 0, null))
         );
         when(ingestJobsUseCase.execute(null)).thenReturn(summary);
 
@@ -415,6 +433,73 @@ class Sprint4SecurityAndWebMvcTest {
                 .andExpect(jsonPath("$.matchEvaluation.stackScore").value(90))
                 .andExpect(jsonPath("$.matchEvaluation.englishViabilityScore").value(95))
                 .andExpect(jsonPath("$.matchEvaluation.tailoringSuggestions[0]").value("Emphasize distributed systems"));
+    }
+
+    @Test
+    void shouldManuallyEvaluateSingleJobScopedToAuthenticatedJwtSub() throws Exception {
+        JobPosting job = sampleJob();
+        MatchEvaluation evaluation = MatchEvaluation.create(
+                job.getId(), UUID.randomUUID(),
+                MatchScore.of(91), MatchScore.of(92), MatchScore.of(88), MatchScore.of(90), MatchScore.of(95),
+                List.of("java", "spring boot"), List.of(), List.of(), List.of("Highlight AWS"),
+                "Manual recalculation fit", "gemini-helium", NOW
+        );
+        ManualEvaluationResult result = new ManualEvaluationResult(
+                job.getId(),
+                JobStatus.EVALUATED,
+                ManualEvaluationResult.Outcome.EVALUATED,
+                null,
+                true,
+                evaluation
+        );
+        when(evaluateJobMatchUseCase.evaluateForCandidate("user-a-sub", job.getId(), true, true))
+                .thenReturn(result);
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/evaluate", job.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-a-token")
+                        .param("force", "true")
+                        .param("bypassPrefilter", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobPostingId").value(job.getId().toString()))
+                .andExpect(jsonPath("$.jobStatus").value("EVALUATED"))
+                .andExpect(jsonPath("$.outcome").value("EVALUATED"))
+                .andExpect(jsonPath("$.highMatchPublished").value(true))
+                .andExpect(jsonPath("$.matchEvaluation.totalScore").value(91));
+    }
+
+    @Test
+    void shouldManuallyEvaluateJobsBatchScopedToAuthenticatedJwtSub() throws Exception {
+        BatchEvaluationSummary summary = new BatchEvaluationSummary("corr-batch-1", 10, 6, 2, 2, 3, 0);
+        when(evaluateJobMatchUseCase.evaluateBatchForCandidate("user-b-sub", true, true, 15))
+                .thenReturn(summary);
+
+        mockMvc.perform(post("/api/v1/jobs/evaluate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-b-token")
+                        .param("force", "true")
+                        .param("includeRejectedPrefilter", "true")
+                        .param("limit", "15"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correlationId").value("corr-batch-1"))
+                .andExpect(jsonPath("$.totalProcessed").value(10))
+                .andExpect(jsonPath("$.evaluated").value(6))
+                .andExpect(jsonPath("$.alreadyEvaluated").value(2))
+                .andExpect(jsonPath("$.rejectedByPrefilter").value(2))
+                .andExpect(jsonPath("$.highMatchesPublished").value(3))
+                .andExpect(jsonPath("$.failed").value(0));
+    }
+
+    @Test
+    void shouldReturn503ProblemDetailWhenAiProviderIsTemporarilyUnavailable() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        when(evaluateJobMatchUseCase.evaluateForCandidate("user-a-sub", jobId, true, false))
+                .thenThrow(new AiTransientException("Gemini 429 rate limited"));
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/evaluate", jobId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer user-a-token"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.errorCode").value("AI_SERVICE_UNAVAILABLE"));
     }
 
     @Test

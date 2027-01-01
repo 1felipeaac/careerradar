@@ -10,6 +10,7 @@ public record IngestionSummary(
         int totalFetched,
         int totalIngested,
         int totalDuplicatesSkipped,
+        int totalSkippedClosedOrExpired,
         int totalFailed,
         List<SourceIngestionResult> bySource
 ) {
