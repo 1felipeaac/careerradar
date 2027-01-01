@@ -6,6 +6,10 @@ import com.careerradar.domain.exception.EntityNotFoundException;
 import com.careerradar.domain.exception.InvalidDomainValueException;
 import com.careerradar.domain.exception.InvalidStateTransitionException;
 import com.careerradar.domain.exception.UnauthorizedAccessException;
+import com.careerradar.infrastructure.adapter.out.ai.AiNonRetryableException;
+import com.careerradar.infrastructure.adapter.out.ai.AiTransientException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -137,6 +141,32 @@ public class GlobalExceptionHandler {
         problem.setType(URI.create("https://careerradar.dev/errors/forbidden"));
         problem.setTitle(HttpStatus.FORBIDDEN.getReasonPhrase());
         problem.setProperty("errorCode", "FORBIDDEN");
+        problem.setProperty("timestamp", Instant.now());
+        return problem;
+    }
+
+    @ExceptionHandler({AiTransientException.class, CallNotPermittedException.class, RequestNotPermitted.class})
+    public ProblemDetail handleAiTemporarilyUnavailable(RuntimeException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "AI evaluation service is temporarily unavailable. Please retry shortly."
+        );
+        problem.setType(URI.create("https://careerradar.dev/errors/ai_service_unavailable"));
+        problem.setTitle(HttpStatus.SERVICE_UNAVAILABLE.getReasonPhrase());
+        problem.setProperty("errorCode", "AI_SERVICE_UNAVAILABLE");
+        problem.setProperty("timestamp", Instant.now());
+        return problem;
+    }
+
+    @ExceptionHandler(AiNonRetryableException.class)
+    public ProblemDetail handleAiProviderError(AiNonRetryableException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_GATEWAY,
+                ex.getMessage()
+        );
+        problem.setType(URI.create("https://careerradar.dev/errors/ai_provider_error"));
+        problem.setTitle(HttpStatus.BAD_GATEWAY.getReasonPhrase());
+        problem.setProperty("errorCode", "AI_PROVIDER_ERROR");
         problem.setProperty("timestamp", Instant.now());
         return problem;
     }

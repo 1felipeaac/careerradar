@@ -198,6 +198,14 @@ public class JobPosting {
         this.updatedAt = requireNonNull(now, "Update timestamp must not be null");
     }
 
+    public void reopenForEvaluation(Instant now) {
+        if (this.status != JobStatus.REJECTED_PREFILTER) {
+            throw new InvalidStateTransitionException("JobPosting", this.status, JobStatus.INGESTED);
+        }
+        this.status = JobStatus.INGESTED;
+        this.updatedAt = requireNonNull(now, "Update timestamp must not be null");
+    }
+
     public void markEvaluated(
             WorkModel enrichedWorkModel,
             ContractType enrichedContractType,

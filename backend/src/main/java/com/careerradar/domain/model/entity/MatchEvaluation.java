@@ -147,6 +147,41 @@ public class MatchEvaluation {
         return totalScore.isHighMatch(threshold);
     }
 
+    public MatchEvaluation recalculate(
+            MatchScore totalScore,
+            MatchScore stackScore,
+            MatchScore seniorityDomainScore,
+            MatchScore eligibilitySalaryScore,
+            MatchScore englishViabilityScore,
+            List<String> matchedSkills,
+            List<String> missingSkills,
+            List<String> redFlags,
+            List<String> tailoringSuggestions,
+            String summary,
+            String aiModelUsed,
+            Instant evaluatedAt
+    ) {
+        Instant timestamp = evaluatedAt != null ? evaluatedAt : Instant.now();
+        return new MatchEvaluation(
+                this.id,
+                this.jobPostingId,
+                this.candidateProfileId,
+                totalScore,
+                stackScore,
+                seniorityDomainScore,
+                eligibilitySalaryScore,
+                englishViabilityScore,
+                matchedSkills,
+                missingSkills,
+                redFlags,
+                tailoringSuggestions,
+                summary,
+                aiModelUsed,
+                this.alertSent,
+                timestamp
+        );
+    }
+
     public void markAlertSent() {
         this.alertSent = true;
     }

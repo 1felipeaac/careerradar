@@ -1,7 +1,11 @@
 package com.careerradar.application.usecase;
 
+import com.careerradar.application.dto.BatchEvaluationSummary;
 import com.careerradar.application.dto.EvaluationOutcome;
+import com.careerradar.application.dto.ManualEvaluationResult;
 import com.careerradar.application.service.JobEvaluationPersistenceService;
+import com.careerradar.domain.exception.InvalidDomainValueException;
+import com.careerradar.domain.exception.InvalidStateTransitionException;
 import com.careerradar.domain.model.entity.CandidateProfile;
 import com.careerradar.domain.model.entity.JobPosting;
 import com.careerradar.domain.model.entity.MatchEvaluation;
@@ -42,6 +46,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -261,6 +266,200 @@ class EvaluateJobMatchUseCaseTest {
         verify(jobEventPublisher, never()).publishHighMatchFound(any());
         verify(jobMetricsPort).recordAiEvaluationDuration(any(Duration.class), eq(JobMarket.INTERNATIONAL), eq("success"));
         verify(jobMetricsPort, never()).recordJobMatched(any());
+    }
+
+    @Test
+    void shouldManuallyRecalculateExistingEvaluationWhenForceIsTruePreservingIdAndAlertFlag() {
+        CandidateProfile profile = sampleCandidate();
+        JobPosting brJob = sampleBrJob("br-manual-1");
+        MatchEvaluation existing = MatchEvaluation.create(
+                brJob.getId(), profile.getId(),
+                MatchScore.of(78), MatchScore.of(80), MatchScore.of(75), MatchScore.of(75), null,
+                List.of("java"), List.of("rabbitmq"), List.of(), List.of("Old suggestion"),
+                "Old summary", "gemini-helium", FIXED_NOW.minusSeconds(3600)
+        );
+        existing.markAlertSent();
+
+        AiJobAnalysisResult aiResult = sampleBrAiResult(92, 86, 88);
+
+        when(candidateProfileRepository.findByKeycloakSub("sub-usecase")).thenReturn(Optional.of(profile));
+        when(jobPostingRepository.findById(brJob.getId())).thenReturn(Optional.of(brJob));
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(brJob.getId(), profile.getId()))
+                .thenReturn(Optional.of(existing));
+        when(aiJobAnalyzerPort.analyze(brJob, profile)).thenReturn(aiResult);
+        when(matchEvaluationRepository.save(any(MatchEvaluation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jobPostingRepository.save(any(JobPosting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ManualEvaluationResult result = useCase.evaluateForCandidate("sub-usecase", brJob.getId(), true, false);
+
+        assertThat(result.outcome()).isEqualTo(ManualEvaluationResult.Outcome.EVALUATED);
+        assertThat(result.highMatchPublished()).isFalse(); // alertSent was already true
+        assertThat(result.evaluation().getId()).isEqualTo(existing.getId());
+        assertThat(result.evaluation().isAlertSent()).isTrue();
+        // 92*0.50 + 86*0.30 + 88*0.20 = 46 + 25.8 + 17.6 = 89.4 -> 89
+        assertThat(result.evaluation().getTotalScore().value()).isEqualTo(89);
+        verify(jobEventPublisher, never()).publishHighMatchFound(any());
+    }
+
+    @Test
+    void shouldReturnAlreadyEvaluatedWhenManualForceIsFalse() {
+        CandidateProfile profile = sampleCandidate();
+        JobPosting brJob = sampleBrJob("br-manual-2");
+        MatchEvaluation existing = MatchEvaluation.create(
+                brJob.getId(), profile.getId(),
+                MatchScore.of(82), MatchScore.of(85), MatchScore.of(80), MatchScore.of(78), null,
+                List.of("java"), List.of(), List.of(), List.of(),
+                "Existing summary", "gemini-helium", FIXED_NOW.minusSeconds(1200)
+        );
+
+        when(candidateProfileRepository.findByKeycloakSub("sub-usecase")).thenReturn(Optional.of(profile));
+        when(jobPostingRepository.findById(brJob.getId())).thenReturn(Optional.of(brJob));
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(brJob.getId(), profile.getId()))
+                .thenReturn(Optional.of(existing));
+
+        ManualEvaluationResult result = useCase.evaluateForCandidate("sub-usecase", brJob.getId(), false, false);
+
+        assertThat(result.outcome()).isEqualTo(ManualEvaluationResult.Outcome.ALREADY_EVALUATED);
+        assertThat(result.evaluation()).isSameAs(existing);
+        verifyNoInteractions(aiJobAnalyzerPort);
+    }
+
+    @Test
+    void shouldReopenRejectedPrefilterJobWhenBypassPrefilterIsTrue() {
+        CandidateProfile profile = sampleCandidate();
+        JobPosting usOnlyJob = JobPosting.ingest(
+                JobFingerprint.generate("remotive", "USCorp", "Senior Java Engineer", "us-manual-bypass"),
+                "remotive", "us-manual-bypass", "Senior Java Engineer", "USCorp", "Remote - US",
+                "US-only role. Must reside in the United States. Stack: Java, Spring Boot, AWS.",
+                "https://example.com/jobs/us-manual-bypass",
+                JobMarket.INTERNATIONAL, WorkModel.REMOTE, ContractType.CONTRACTOR_B2B,
+                EnglishRequirement.B2, SeniorityLevel.SENIOR, null,
+                Set.of("java", "spring boot", "aws"), FIXED_NOW, FIXED_NOW
+        );
+        usOnlyJob.rejectByPrefilter(FIXED_NOW);
+
+        AiJobAnalysisResult aiResult = new AiJobAnalysisResult(
+                JobMarket.INTERNATIONAL, WorkModel.REMOTE, ContractType.CONTRACTOR_B2B,
+                EnglishRequirement.B2, null,
+                MatchScore.of(85), MatchScore.of(80), MatchScore.of(40), MatchScore.of(90),
+                List.of("java", "spring boot"), List.of(), List.of("US-only restriction"),
+                List.of("Confirm LATAM eligibility"), "Low eligibility due to US restriction.", "gemini-helium"
+        );
+
+        when(candidateProfileRepository.findByKeycloakSub("sub-usecase")).thenReturn(Optional.of(profile));
+        when(jobPostingRepository.findById(usOnlyJob.getId())).thenReturn(Optional.of(usOnlyJob));
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(usOnlyJob.getId(), profile.getId()))
+                .thenReturn(Optional.empty());
+        when(aiJobAnalyzerPort.analyze(usOnlyJob, profile)).thenReturn(aiResult);
+        when(matchEvaluationRepository.save(any(MatchEvaluation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jobPostingRepository.save(any(JobPosting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ManualEvaluationResult result = useCase.evaluateForCandidate("sub-usecase", usOnlyJob.getId(), true, true);
+
+        assertThat(result.outcome()).isEqualTo(ManualEvaluationResult.Outcome.EVALUATED);
+        assertThat(result.jobStatus()).isEqualTo(JobStatus.EVALUATED);
+        assertThat(usOnlyJob.getStatus()).isEqualTo(JobStatus.EVALUATED);
+    }
+
+    @Test
+    void shouldRejectManualEvaluationOfArchivedJob() {
+        CandidateProfile profile = sampleCandidate();
+        JobPosting archivedJob = sampleBrJob("br-archived-1");
+        archivedJob.archive(FIXED_NOW);
+
+        when(candidateProfileRepository.findByKeycloakSub("sub-usecase")).thenReturn(Optional.of(profile));
+        when(jobPostingRepository.findById(archivedJob.getId())).thenReturn(Optional.of(archivedJob));
+
+        assertThatThrownBy(() -> useCase.evaluateForCandidate("sub-usecase", archivedJob.getId(), true, false))
+                .isInstanceOf(InvalidStateTransitionException.class);
+        verifyNoInteractions(aiJobAnalyzerPort);
+    }
+
+    @Test
+    void shouldEvaluateBatchAndIsolatePerJobFailures() {
+        CandidateProfile profile = sampleCandidate();
+        JobPosting newBrJob = sampleBrJob("br-batch-1");
+        JobPosting alreadyEvaluatedJob = sampleBrJob("br-batch-2");
+        JobPosting failingJob = sampleBrJob("br-batch-3");
+        MatchEvaluation existing = MatchEvaluation.create(
+                alreadyEvaluatedJob.getId(), profile.getId(),
+                MatchScore.of(80), MatchScore.of(80), MatchScore.of(80), MatchScore.of(80), null,
+                List.of("java"), List.of(), List.of(), List.of(),
+                "Existing", "gemini-helium", FIXED_NOW
+        );
+
+        when(candidateProfileRepository.findByKeycloakSub("sub-usecase")).thenReturn(Optional.of(profile));
+        when(jobPostingRepository.findRecentByStatuses(Set.of(JobStatus.INGESTED, JobStatus.EVALUATED), 10))
+                .thenReturn(List.of(newBrJob, alreadyEvaluatedJob, failingJob));
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(newBrJob.getId(), profile.getId()))
+                .thenReturn(Optional.empty());
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(alreadyEvaluatedJob.getId(), profile.getId()))
+                .thenReturn(Optional.of(existing));
+        when(matchEvaluationRepository.findByJobPostingIdAndCandidateProfileId(failingJob.getId(), profile.getId()))
+                .thenReturn(Optional.empty());
+        when(aiJobAnalyzerPort.analyze(newBrJob, profile)).thenReturn(sampleBrAiResult(90, 80, 85));
+        when(aiJobAnalyzerPort.analyze(failingJob, profile)).thenThrow(new RuntimeException("Simulated Gemini timeout"));
+        when(matchEvaluationRepository.save(any(MatchEvaluation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jobPostingRepository.save(any(JobPosting.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        BatchEvaluationSummary summary = useCase.evaluateBatchForCandidate("sub-usecase", false, false, 10);
+
+        assertThat(summary.totalProcessed()).isEqualTo(3);
+        assertThat(summary.evaluated()).isEqualTo(1);
+        assertThat(summary.alreadyEvaluated()).isEqualTo(1);
+        assertThat(summary.rejectedByPrefilter()).isZero();
+        assertThat(summary.highMatchesPublished()).isEqualTo(1);
+        assertThat(summary.failed()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRejectBatchLimitOutOfBounds() {
+        assertThatThrownBy(() -> useCase.evaluateBatchForCandidate("sub-usecase", false, false, 0))
+                .isInstanceOf(InvalidDomainValueException.class);
+        assertThatThrownBy(() -> useCase.evaluateBatchForCandidate("sub-usecase", false, false, 101))
+                .isInstanceOf(InvalidDomainValueException.class);
+    }
+
+    private JobPosting sampleBrJob(String externalId) {
+        return JobPosting.ingest(
+                JobFingerprint.generate("github-br", "FinTech BR", "Dev Java Spring Boot", externalId),
+                "github-br",
+                externalId,
+                "Dev Java Spring Boot Sênior",
+                "FinTech BR",
+                "Remoto - Brasil",
+                "Java 21, Spring Boot, PostgreSQL, RabbitMQ, Docker, AWS. CLT.",
+                "https://example.com/jobs/" + externalId,
+                JobMarket.NATIONAL_BR,
+                WorkModel.REMOTE,
+                ContractType.CLT,
+                EnglishRequirement.NONE_PT_BR,
+                SeniorityLevel.SENIOR,
+                null,
+                Set.of("java", "spring boot", "postgresql", "rabbitmq"),
+                FIXED_NOW,
+                FIXED_NOW
+        );
+    }
+
+    private AiJobAnalysisResult sampleBrAiResult(int stack, int seniority, int eligibility) {
+        return new AiJobAnalysisResult(
+                JobMarket.NATIONAL_BR,
+                WorkModel.REMOTE,
+                ContractType.CLT,
+                EnglishRequirement.TECHNICAL_READING,
+                SalaryRange.of(new BigDecimal("15000"), new BigDecimal("19000"), Currency.BRL),
+                MatchScore.of(stack),
+                MatchScore.of(seniority),
+                MatchScore.of(eligibility),
+                null,
+                List.of("java", "spring boot", "postgresql", "rabbitmq"),
+                List.of("kubernetes"),
+                List.of(),
+                List.of("Destacar projetos Java 21 + RabbitMQ no resumo"),
+                "Alta aderência ao perfil.",
+                "gemini-helium"
+        );
     }
 
     private CandidateProfile sampleCandidate() {

@@ -40,6 +40,29 @@ class MatchEvaluationTest {
 
         evaluation.markAlertSent();
         assertThat(evaluation.isAlertSent()).isTrue();
+
+        Instant recalculatedAt = Instant.parse("2026-01-12T12:00:00Z");
+        MatchEvaluation recalculated = evaluation.recalculate(
+                MatchScore.of(91),
+                MatchScore.of(95),
+                MatchScore.of(88),
+                MatchScore.of(90),
+                MatchScore.of(90),
+                List.of("java", "spring boot", "aws"),
+                List.of(),
+                List.of(),
+                List.of("Keep AWS highlights concise"),
+                "Updated strong fit after profile refresh.",
+                "gemini-helium",
+                recalculatedAt
+        );
+
+        assertThat(recalculated.getId()).isEqualTo(evaluation.getId());
+        assertThat(recalculated.getJobPostingId()).isEqualTo(evaluation.getJobPostingId());
+        assertThat(recalculated.getCandidateProfileId()).isEqualTo(evaluation.getCandidateProfileId());
+        assertThat(recalculated.isAlertSent()).isTrue();
+        assertThat(recalculated.getTotalScore().value()).isEqualTo(91);
+        assertThat(recalculated.getEvaluatedAt()).isEqualTo(recalculatedAt);
     }
 
     @Test

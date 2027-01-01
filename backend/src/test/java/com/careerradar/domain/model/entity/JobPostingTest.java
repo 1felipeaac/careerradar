@@ -94,6 +94,16 @@ class JobPostingTest {
 
         assertThatThrownBy(() -> job.markEvaluated(null, null, null, null, now))
                 .isInstanceOf(InvalidStateTransitionException.class);
+
+        Instant reopenedAt = now.plusSeconds(60);
+        job.reopenForEvaluation(reopenedAt);
+        assertThat(job.getStatus()).isEqualTo(JobStatus.INGESTED);
+
+        job.markEvaluated(null, null, null, null, reopenedAt.plusSeconds(10));
+        assertThat(job.getStatus()).isEqualTo(JobStatus.EVALUATED);
+
+        assertThatThrownBy(() -> job.reopenForEvaluation(reopenedAt.plusSeconds(20)))
+                .isInstanceOf(InvalidStateTransitionException.class);
     }
 
     @Test
